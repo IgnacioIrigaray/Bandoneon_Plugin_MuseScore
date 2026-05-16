@@ -6,14 +6,19 @@
 // License: https://www.gnu.org/licenses/gpl-3.0.en.html
 //=============================================================================
 
-import QtQuick 2.9
-import QtQuick.Controls 2.2
-import MuseScore 3.0
+import QtQuick
+import QtQuick.Controls
+import MuseScore
 
 MuseScore {
+    id: mainWindow
     version: "0.3"
     title: "Tango Bandoneon"
     categoryCode: "composing-arranging-tools"
+    pluginType: "dialog"
+    requiresScore: false
+    implicitWidth:  640
+    implicitHeight: 576
 
     Timer {
         id: pollTimer
@@ -23,399 +28,372 @@ MuseScore {
         onTriggered: mainWindow.updateColors()
     }
 
-    ApplicationWindow {
-        id: mainWindow
-        width:  640
-        height: 576
-        title:  "Tango Bandoneon"
-        visible: false
+    property int    tick: 0
+    property string currentBow:  "none"
+    property string currentMode: "dual"   // "dual" | "split"
+    readonly property real bsize: width / 28  // ≈ 22.9 px — diámetro de cada botón
 
-        readonly property real aspectRatio: 640 / 576
-        onWidthChanged:  height = Math.round(width  / aspectRatio)
-        onHeightChanged: width  = Math.round(height * aspectRatio)
+    readonly property string color_opening: "#FFD600"
+    readonly property string color_closing: "#F44336"
+    readonly property string color_both:    "#00BCD4"
+    readonly property string color_neither: "#EEEEEE"
+    readonly property string color_border:  "#333333"
 
-        property int    tick: 0
-        property string currentBow:  "none"
-        property string currentMode: "dual"   // "dual" | "split"
-        readonly property real bsize: width / 28  // ≈ 22.9 px — diámetro de cada botón
+    function noteName(pitch) {
+        var names = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+        return names[pitch % 12] + Math.floor(pitch / 12 - 1);
+    }
 
-        readonly property string color_opening: "#FFD600"
-        readonly property string color_closing: "#F44336"
-        readonly property string color_both:    "#00BCD4"
-        readonly property string color_neither: "#EEEEEE"
-        readonly property string color_border:  "#333333"
+    function colorFromMatch(op, cl) {
+        if (!op && !cl) return color_neither;
+        if (currentBow === "open")  return op ? color_opening : color_neither;
+        if (currentBow === "close") return cl ? color_closing : color_neither;
+        if (op && cl) return color_both;
+        if (op)       return color_opening;
+        return color_closing;
+    }
 
-        function noteName(pitch) {
-            var names = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
-            return names[pitch % 12] + Math.floor(pitch / 12 - 1);
+    function getSelectedSegments() {
+        var segs = [], seen = {};
+        var elems = curScore.selection.elements;
+        for (var i = 0; i < elems.length; i++) {
+            var e = elems[i];
+            if (e.type !== Element.NOTE) continue;
+            var chord = e.parent;
+            if (!chord) continue;
+            var seg = chord.parent;
+            if (!seg) continue;
+            var key = seg.tick;
+            if (!seen[key]) { seen[key] = true; segs.push(seg); }
         }
+        return segs;
+    }
 
-        // Convierte match de pitch en color según fuelle
-        function colorFromMatch(op, cl) {
-            if (!op && !cl) return color_neither;
-            if (currentBow === "open")  return op ? color_opening : color_neither;
-            if (currentBow === "close") return cl ? color_closing : color_neither;
-            if (op && cl) return color_both;
-            if (op)       return color_opening;
-            return color_closing;
-        }
-
-        // Modo "dual": devuelve los segmentos de las notas seleccionadas
-        // navegando Note → Chord → Segment por la cadena de padres.
-        function getSelectedSegments() {
-            var segs = [], seen = {};
+    function getColorTreble(pitch_open, pitch_close) {
+        if (typeof curScore === 'undefined' || !curScore) return color_neither;
+        var op = false, cl = false;
+        if (currentMode === "dual") {
+            var segs = getSelectedSegments();
+            for (var s = 0; s < segs.length; s++) {
+                for (var t = 0; t < 4; t++) {
+                    var el = segs[s].elementAt(t);
+                    if (!el || el.type !== Element.CHORD) continue;
+                    var notes = el.notes;
+                    for (var n = 0; n < notes.length; n++) {
+                        if (notes[n].pitch === pitch_open)  op = true;
+                        if (notes[n].pitch === pitch_close) cl = true;
+                    }
+                }
+            }
+        } else {
             var elems = curScore.selection.elements;
             for (var i = 0; i < elems.length; i++) {
                 var e = elems[i];
-                if (e.type !== Element.NOTE) continue;
-                var chord = e.parent;
-                if (!chord) continue;
-                var seg = chord.parent;
-                if (!seg) continue;
-                var key = seg.tick;
-                if (!seen[key]) { seen[key] = true; segs.push(seg); }
+                if (e.type === Element.NOTE && e.track < 4) {
+                    if (e.pitch === pitch_open)  op = true;
+                    if (e.pitch === pitch_close) cl = true;
+                }
             }
-            return segs;
         }
+        return colorFromMatch(op, cl);
+    }
 
-        // Treble: tracks 0–3 de los segmentos seleccionados (modo dual)
-        //         o notas seleccionadas en track < 4 (modo split)
-        function getColorTreble(pitch_open, pitch_close) {
-            if (typeof curScore === 'undefined' || !curScore) return color_neither;
-            var op = false, cl = false;
-            if (currentMode === "dual") {
-                var segs = getSelectedSegments();
-                for (var s = 0; s < segs.length; s++) {
-                    for (var t = 0; t < 4; t++) {
-                        var el = segs[s].elementAt(t);
-                        if (!el || el.type !== Element.CHORD) continue;
-                        var notes = el.notes;
-                        for (var n = 0; n < notes.length; n++) {
-                            if (notes[n].pitch === pitch_open)  op = true;
-                            if (notes[n].pitch === pitch_close) cl = true;
-                        }
-                    }
-                }
-            } else {
-                var elems = curScore.selection.elements;
-                for (var i = 0; i < elems.length; i++) {
-                    var e = elems[i];
-                    if (e.type === Element.NOTE && e.track < 4) {
-                        if (e.pitch === pitch_open)  op = true;
-                        if (e.pitch === pitch_close) cl = true;
+    function getColorBass(pitch_open, pitch_close) {
+        if (typeof curScore === 'undefined' || !curScore) return color_neither;
+        var op = false, cl = false;
+        if (currentMode === "dual") {
+            var segs = getSelectedSegments();
+            for (var s = 0; s < segs.length; s++) {
+                for (var t = 4; t < curScore.ntracks; t++) {
+                    var el = segs[s].elementAt(t);
+                    if (!el || el.type !== Element.CHORD) continue;
+                    var notes = el.notes;
+                    for (var n = 0; n < notes.length; n++) {
+                        if (notes[n].pitch === pitch_open)  op = true;
+                        if (notes[n].pitch === pitch_close) cl = true;
                     }
                 }
             }
-            return colorFromMatch(op, cl);
+        } else {
+            var elems = curScore.selection.elements;
+            for (var i = 0; i < elems.length; i++) {
+                var e = elems[i];
+                if (e.type === Element.NOTE && e.track >= 4) {
+                    if (e.pitch === pitch_open)  op = true;
+                    if (e.pitch === pitch_close) cl = true;
+                }
+            }
         }
+        return colorFromMatch(op, cl);
+    }
 
-        // Bass: tracks 4+ de los segmentos seleccionados (modo dual)
-        //       o notas seleccionadas en track >= 4 (modo split)
-        function getColorBass(pitch_open, pitch_close) {
-            if (typeof curScore === 'undefined' || !curScore) return color_neither;
-            var op = false, cl = false;
-            if (currentMode === "dual") {
-                var segs = getSelectedSegments();
-                for (var s = 0; s < segs.length; s++) {
-                    for (var t = 4; t < curScore.ntracks; t++) {
-                        var el = segs[s].elementAt(t);
-                        if (!el || el.type !== Element.CHORD) continue;
-                        var notes = el.notes;
-                        for (var n = 0; n < notes.length; n++) {
-                            if (notes[n].pitch === pitch_open)  op = true;
-                            if (notes[n].pitch === pitch_close) cl = true;
-                        }
-                    }
+    function updateColors() {
+        tick = (tick + 1) % 1000000;
+    }
+
+    Column {
+        anchors.fill: parent
+        spacing: 0
+
+        // ── Barra de control bow ─────────────────────────────────────────
+        Rectangle {
+            width:  parent.width
+            height: 44
+            color:  "#1a1a1a"
+
+            Row {
+                anchors.centerIn: parent
+                spacing: 10
+
+                Text {
+                    text: "Fuelle:"
+                    font.pixelSize: 13
+                    font.bold: true
+                    color: "#DDDDDD"
+                    anchors.verticalCenter: parent.verticalCenter
                 }
-            } else {
-                var elems = curScore.selection.elements;
-                for (var i = 0; i < elems.length; i++) {
-                    var e = elems[i];
-                    if (e.type === Element.NOTE && e.track >= 4) {
-                        if (e.pitch === pitch_open)  op = true;
-                        if (e.pitch === pitch_close) cl = true;
-                    }
-                }
-            }
-            return colorFromMatch(op, cl);
-        }
 
-        function updateColors() {
-            tick = (tick + 1) % 1000000;
-        }
-
-        Column {
-            anchors.fill: parent
-            spacing: 0
-
-            // ── Barra de control bow ─────────────────────────────────────────
-            Rectangle {
-                width:  parent.width
-                height: 44
-                color:  "#1a1a1a"
-
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 10
-
-                    Text {
-                        text: "Fuelle:"
-                        font.pixelSize: 13
-                        font.bold: true
-                        color: "#DDDDDD"
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    Rectangle {
-                        width:  110
-                        height: 30
-                        radius: 6
-                        color:  mainWindow.currentBow === "open"
-                                ? mainWindow.color_opening : "#333333"
-                        border.color: mainWindow.currentBow === "open"
-                                      ? "#CC9900" : "#666666"
-                        border.width: mainWindow.currentBow === "open" ? 2 : 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: "⊓  Abriendo"
-                            font.pixelSize: 13
-                            color: mainWindow.currentBow === "open" ? "#222222" : "#CCCCCC"
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: {
-                                mainWindow.currentBow = (mainWindow.currentBow === "open") ? "none" : "open";
-                                mainWindow.updateColors();
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        width:  110
-                        height: 30
-                        radius: 6
-                        color:  mainWindow.currentBow === "close"
-                                ? mainWindow.color_closing : "#333333"
-                        border.color: mainWindow.currentBow === "close"
-                                      ? "#AA0000" : "#666666"
-                        border.width: mainWindow.currentBow === "close" ? 2 : 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: "⊔  Cerrando"
-                            font.pixelSize: 13
-                            color: mainWindow.currentBow === "close" ? "#FFFFFF" : "#CCCCCC"
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: {
-                                mainWindow.currentBow = (mainWindow.currentBow === "close") ? "none" : "close";
-                                mainWindow.updateColors();
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        width:  80
-                        height: 30
-                        radius: 6
-                        color:  mainWindow.currentBow === "none" ? "#555555" : "#333333"
-                        border.color: "#666666"
-                        border.width: 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Sin filtro"
-                            font.pixelSize: 12
-                            color: "#CCCCCC"
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: {
-                                mainWindow.currentBow = "none";
-                                mainWindow.updateColors();
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ── Barra de modo ────────────────────────────────────────────────
-            Rectangle {
-                width:  parent.width
-                height: 36
-                color:  "#161616"
-
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 8
-
-                    Text {
-                        text: "Modo:"
-                        font.pixelSize: 12
-                        font.bold: true
-                        color: "#AAAAAA"
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    // Modo Dual
-                    Rectangle {
-                        width: 140; height: 24; radius: 5
-                        color:  mainWindow.currentMode === "dual" ? "#1565C0" : "#2a2a2a"
-                        border.color: mainWindow.currentMode === "dual" ? "#42A5F5" : "#555555"
-                        border.width: mainWindow.currentMode === "dual" ? 2 : 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Dual (ambas claves)"
-                            font.pixelSize: 11
-                            color: mainWindow.currentMode === "dual" ? "#FFFFFF" : "#999999"
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: { mainWindow.currentMode = "dual"; mainWindow.updateColors(); }
-                        }
-                    }
-
-                    // Modo Split
-                    Rectangle {
-                        width: 140; height: 24; radius: 5
-                        color:  mainWindow.currentMode === "split" ? "#4a148c" : "#2a2a2a"
-                        border.color: mainWindow.currentMode === "split" ? "#CE93D8" : "#555555"
-                        border.width: mainWindow.currentMode === "split" ? 2 : 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Separado (por clave)"
-                            font.pixelSize: 11
-                            color: mainWindow.currentMode === "split" ? "#FFFFFF" : "#999999"
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: { mainWindow.currentMode = "split"; mainWindow.updateColors(); }
-                        }
-                    }
-
-
-                }
-            }
-
-            // ── Área de botones ──────────────────────────────────────────────
-            Item {
-                id: buttonArea
-                width:  parent.width
-                height: parent.height - 44 - 36 - 36  // -fuelle -modo -leyenda
-
-                // Factores de escala respecto al tamaño de referencia con el que
-                // se calibraron las coordenadas px/py (ventana 640×576 → área 640×460)
-                readonly property real scaleX: width  / 640
-                readonly property real scaleY: height / 460
-
-                // Fondo oscuro (visible en zonas transparentes de la imagen)
                 Rectangle {
-                    anchors.fill: parent
-                    color: "#1a1a1a"
-                }
-
-                // Imagen real del instrumento: panel bajo (izquierda) + treble (derecha)
-                Image {
-                    anchors.fill: parent
-                    source: "teclados_recortado_balanceado.png"
-                    fillMode: Image.Stretch   // ratio imagen ≈ ratio área → distorsión mínima
-                    opacity: 0.90
-                }
-
-                // Treble (mano derecha) — panel derecho de la imagen
-                Repeater {
-                    model: buttons_treble
-                    Rectangle {
-                        property real   bsize:    mainWindow.bsize
-                        property string btnColor: { mainWindow.tick; return mainWindow.getColorTreble(model.pitch_open, model.pitch_close) }
-                        width:  bsize
-                        height: bsize
-                        radius: bsize / 2
-                        color:        btnColor
-                        border.color: mainWindow.color_border
-                        border.width: 1.5
-                        opacity:      btnColor === mainWindow.color_neither ? 0 : 0.88
-                        x: model.px * buttonArea.scaleX - bsize/2
-                        y: model.py * buttonArea.scaleY - bsize/2
-
-                        Text {
-    			anchors.centerIn: parent
-    			text: {
-        				mainWindow.tick;
-        				if (mainWindow.currentBow === "close")
-            				return mainWindow.noteName(model.pitch_close);
-        				return mainWindow.noteName(model.pitch_open);
-    				}
-    			font.pixelSize: parent.bsize * 0.28
-    			font.bold: true
-    			color: "#111111"
-			}
+                    width:  110
+                    height: 30
+                    radius: 6
+                    color:  mainWindow.currentBow === "open"
+                            ? mainWindow.color_opening : "#333333"
+                    border.color: mainWindow.currentBow === "open"
+                                  ? "#CC9900" : "#666666"
+                    border.width: mainWindow.currentBow === "open" ? 2 : 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: "⊓  Abriendo"
+                        font.pixelSize: 13
+                        color: mainWindow.currentBow === "open" ? "#222222" : "#CCCCCC"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            mainWindow.currentBow = (mainWindow.currentBow === "open") ? "none" : "open";
+                            mainWindow.updateColors();
+                        }
                     }
                 }
 
-                // Bass (mano izquierda) — panel izquierdo de la imagen
-                Repeater {
-                    model: buttons_bass
-                    Rectangle {
-                        property real   bsize:    mainWindow.bsize
-                        property string btnColor: { mainWindow.tick; return mainWindow.getColorBass(model.pitch_open, model.pitch_close) }
-                        width:  bsize
-                        height: bsize
-                        radius: bsize / 2
-                        color:        btnColor
-                        border.color: mainWindow.color_border
-                        border.width: 1.5
-                        opacity:      btnColor === mainWindow.color_neither ? 0 : 0.88
-                        x: model.px * buttonArea.scaleX - bsize/2
-                        y: model.py * buttonArea.scaleY - bsize/2
+                Rectangle {
+                    width:  110
+                    height: 30
+                    radius: 6
+                    color:  mainWindow.currentBow === "close"
+                            ? mainWindow.color_closing : "#333333"
+                    border.color: mainWindow.currentBow === "close"
+                                  ? "#AA0000" : "#666666"
+                    border.width: mainWindow.currentBow === "close" ? 2 : 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: "⊔  Cerrando"
+                        font.pixelSize: 13
+                        color: mainWindow.currentBow === "close" ? "#FFFFFF" : "#CCCCCC"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            mainWindow.currentBow = (mainWindow.currentBow === "close") ? "none" : "close";
+                            mainWindow.updateColors();
+                        }
+                    }
+                }
 
-                       Text {
-    			anchors.centerIn: parent
-    			text: {
-        				mainWindow.tick;
-        				if (mainWindow.currentBow === "close")
-            				return mainWindow.noteName(model.pitch_close);
-        				return mainWindow.noteName(model.pitch_open);
-    				}
-    			font.pixelSize: parent.bsize * 0.28
-    			font.bold: true
-    			color: "#111111"
-			}
+                Rectangle {
+                    width:  80
+                    height: 30
+                    radius: 6
+                    color:  mainWindow.currentBow === "none" ? "#555555" : "#333333"
+                    border.color: "#666666"
+                    border.width: 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Sin filtro"
+                        font.pixelSize: 12
+                        color: "#CCCCCC"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            mainWindow.currentBow = "none";
+                            mainWindow.updateColors();
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Barra de modo ────────────────────────────────────────────────
+        Rectangle {
+            width:  parent.width
+            height: 36
+            color:  "#161616"
+
+            Row {
+                anchors.centerIn: parent
+                spacing: 8
+
+                Text {
+                    text: "Modo:"
+                    font.pixelSize: 12
+                    font.bold: true
+                    color: "#AAAAAA"
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+
+                Rectangle {
+                    width: 140; height: 24; radius: 5
+                    color:  mainWindow.currentMode === "dual" ? "#1565C0" : "#2a2a2a"
+                    border.color: mainWindow.currentMode === "dual" ? "#42A5F5" : "#555555"
+                    border.width: mainWindow.currentMode === "dual" ? 2 : 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Dual (ambas claves)"
+                        font.pixelSize: 11
+                        color: mainWindow.currentMode === "dual" ? "#FFFFFF" : "#999999"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: { mainWindow.currentMode = "dual"; mainWindow.updateColors(); }
+                    }
+                }
+
+                Rectangle {
+                    width: 140; height: 24; radius: 5
+                    color:  mainWindow.currentMode === "split" ? "#4a148c" : "#2a2a2a"
+                    border.color: mainWindow.currentMode === "split" ? "#CE93D8" : "#555555"
+                    border.width: mainWindow.currentMode === "split" ? 2 : 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Separado (por clave)"
+                        font.pixelSize: 11
+                        color: mainWindow.currentMode === "split" ? "#FFFFFF" : "#999999"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: { mainWindow.currentMode = "split"; mainWindow.updateColors(); }
+                    }
+                }
+            }
+        }
+
+        // ── Área de botones ──────────────────────────────────────────────
+        Item {
+            id: buttonArea
+            width:  parent.width
+            height: parent.height - 44 - 36 - 36  // -fuelle -modo -leyenda
+
+            readonly property real scaleX: width  / 640
+            readonly property real scaleY: height / 460
+
+            Rectangle {
+                anchors.fill: parent
+                color: "#1a1a1a"
+            }
+
+            Image {
+                anchors.fill: parent
+                source: "teclados_recortado_balanceado.png"
+                fillMode: Image.Stretch
+                opacity: 0.90
+            }
+
+            Repeater {
+                model: buttons_treble
+                Rectangle {
+                    property real   bsize:    mainWindow.bsize
+                    property string btnColor: mainWindow.tick >= 0
+                        ? mainWindow.getColorTreble(model.pitch_open, model.pitch_close)
+                        : mainWindow.color_neither
+                    width:  bsize
+                    height: bsize
+                    radius: bsize / 2
+                    color:        btnColor
+                    border.color: mainWindow.color_border
+                    border.width: 1.5
+                    opacity:      btnColor === mainWindow.color_neither ? 0 : 0.88
+                    x: model.px * buttonArea.scaleX - bsize/2
+                    y: model.py * buttonArea.scaleY - bsize/2
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: mainWindow.tick >= 0
+                            ? (mainWindow.currentBow === "close"
+                               ? mainWindow.noteName(model.pitch_close)
+                               : mainWindow.noteName(model.pitch_open))
+                            : ""
+                        font.pixelSize: parent.bsize * 0.28
+                        font.bold: true
+                        color: "#111111"
                     }
                 }
             }
 
-            // ── Leyenda ──────────────────────────────────────────────────────
-            Rectangle {
-                width:  parent.width
-                height: 36
-                color:  "#1a1a1a"
+            Repeater {
+                model: buttons_bass
+                Rectangle {
+                    property real   bsize:    mainWindow.bsize
+                    property string btnColor: mainWindow.tick >= 0
+                        ? mainWindow.getColorBass(model.pitch_open, model.pitch_close)
+                        : mainWindow.color_neither
+                    width:  bsize
+                    height: bsize
+                    radius: bsize / 2
+                    color:        btnColor
+                    border.color: mainWindow.color_border
+                    border.width: 1.5
+                    opacity:      btnColor === mainWindow.color_neither ? 0 : 0.88
+                    x: model.px * buttonArea.scaleX - bsize/2
+                    y: model.py * buttonArea.scaleY - bsize/2
 
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 16
+                    Text {
+                        anchors.centerIn: parent
+                        text: mainWindow.tick >= 0
+                            ? (mainWindow.currentBow === "close"
+                               ? mainWindow.noteName(model.pitch_close)
+                               : mainWindow.noteName(model.pitch_open))
+                            : ""
+                        font.pixelSize: parent.bsize * 0.28
+                        font.bold: true
+                        color: "#111111"
+                    }
+                }
+            }
+        }
 
-                    Repeater {
-                        model: [
-                            { col: mainWindow.color_opening, label: "Abriendo" },
-                            { col: mainWindow.color_closing, label: "Cerrando" },
-                            { col: mainWindow.color_both,    label: "Ambos"    },
-                            { col: mainWindow.color_neither, label: "Ninguno"  }
-                        ]
-                        Row {
-                            spacing: 4
-                            Rectangle {
-                                width: 14; height: 14; radius: 7
-                                color: modelData.col
-                                border.color: "#666666"
-                                border.width: 1
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                            Text {
-                                text: modelData.label
-                                font.pixelSize: 11
-                                color: "#CCCCCC"
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
+        // ── Leyenda ──────────────────────────────────────────────────────
+        Rectangle {
+            width:  parent.width
+            height: 36
+            color:  "#1a1a1a"
+
+            Row {
+                anchors.centerIn: parent
+                spacing: 16
+
+                Repeater {
+                    model: [
+                        { col: mainWindow.color_opening, label: "Abriendo" },
+                        { col: mainWindow.color_closing, label: "Cerrando" },
+                        { col: mainWindow.color_both,    label: "Ambos"    },
+                        { col: mainWindow.color_neither, label: "Ninguno"  }
+                    ]
+                    Row {
+                        spacing: 4
+                        Rectangle {
+                            width: 14; height: 14; radius: 7
+                            color: modelData.col
+                            border.color: "#666666"
+                            border.width: 1
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Text {
+                            text: modelData.label
+                            font.pixelSize: 11
+                            color: "#CCCCCC"
+                            anchors.verticalCenter: parent.verticalCenter
                         }
                     }
                 }
@@ -503,11 +481,10 @@ MuseScore {
     }
 
     onRun: {
-        mainWindow.visible = true;
         pollTimer.running = true;
     }
 
     onScoreStateChanged: {
-        mainWindow.updateColors();
+        updateColors();
     }
 }
